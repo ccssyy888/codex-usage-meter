@@ -48,6 +48,14 @@ func runProtocolAndFormattingTests() {
         expect(request["method"] as? String == "account/rateLimits/read", "额度方法名错误")
         expect(request["id"] as? Int == 7, "额度请求 ID 错误")
         expect(requestData.last == 0x0A, "请求必须以换行结束")
+        let params = request["params"] as? [String: Bool]
+        expect(params == ["excludeResetCreditDetails": true], "后台仅读取重置次数")
+        let details = try require(
+            try JSONSerialization.jsonObject(with: AppServerProtocol.rateLimitsRequest(id: 8, read: .details))
+                as? [String: Any], "额度明细请求格式错误"
+        )
+        expect(details["method"] as? String == "account/rateLimits/read", "明细只能通过只读接口获取")
+        expect(details["params"] == nil, "明细查询应沿用兼容旧版的无参请求")
     }
 
     check("JSONL 缓冲区支持分片和 CRLF") {
@@ -58,10 +66,10 @@ func runProtocolAndFormattingTests() {
         expect(buffer.append(Data("-line\n".utf8)).map { String(decoding: $0, as: UTF8.self) } == ["partial-line"], "跨分片行拼接错误")
     }
 
-    check("重连退避最大为 30 秒") {
-        expect(ReconnectPolicy.delay(forAttempt: -1) == 1, "负数尝试应回退到首档")
-        expect(ReconnectPolicy.delay(forAttempt: 2) == 5, "第三次退避应为 5 秒")
-        expect(ReconnectPolicy.delay(forAttempt: 99) == 30, "退避上限应为 30 秒")
+    check("连接和明细失败逐步退避，最多等待 15 分钟") {
+        expect(ReconnectPolicy.delay(forAttempt: -1) == 30, "负数尝试应回退到首档")
+        expect(ReconnectPolicy.delay(forAttempt: 2) == 120, "第三次退避应为 2 分钟")
+        expect(ReconnectPolicy.delay(forAttempt: 99) == 900, "退避上限应为 15 分钟")
     }
 
     check("Codex 路径按优先级解析") {
@@ -74,6 +82,9 @@ func runProtocolAndFormattingTests() {
         )
         expect(resolved?.path == "/tmp/fake-home/.local/bin/codex", "应跳过不可执行的持久路径")
         expect(CodexPathResolver.candidateURLs(persistedPath: persisted, homeDirectory: home).first?.path == persisted, "用户路径应排第一")
+        let desktop = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"
+        expect(CodexPathResolver.resolve(persistedPath: nil, isExecutable: { $0 == desktop })?.path == desktop,
+               "未独立安装时应找到桌面端内置 CLI")
     }
 
     check("倒计时处理小时、天数、过期与缺失值") {

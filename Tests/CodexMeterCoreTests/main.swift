@@ -37,6 +37,7 @@ func check(_ name: String, _ body: () throws -> Void) {
 }
 
 runRateLimitTests()
+runQuotaRefreshTests()
 runProtocolAndFormattingTests()
 runTaskActivityTests()
 

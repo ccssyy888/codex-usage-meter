@@ -21,18 +21,18 @@
 ## 素材来源
 
 - assets/app-icon.png：由 Resources/AppIcon.icns 导出，缩至 128px。
-- assets/product.jpg：仓库既有 Mac 实景宣传图。
-- assets/menubar.jpg：docs/images/menu-bar-collapsed-v0.1.4.jpg。
-- assets/quota-panel.png：docs/images/overview-zh-cn-v0.2.0.png。
+- `assets/product.jpg` 使用示例桌面、原生菜单栏图标与 v0.3.0 Pro 面板。英文版见 `docs/images/desktop-en-v0.3.0.jpg`。
+- `assets/quota-pro.png` 与 `assets/quota-panel.png` 分别对应 `docs/images/overview-pro-zh-cn-v0.3.0.png` 和 `docs/images/overview-plus-zh-cn-v0.3.0.png`。两种布局都由 SwiftUI 面板使用模拟数据渲染。
+- `assets/menubar.jpg` 为原有的收起状态示意图。`assets/activity.gif` 来自 `docs/images/activity-zh-cn-v0.3.0.gif`，开启减少动态效果时使用 `assets/activity-still.png`。
 
 产品画面为示例数据。文案参考作者的小红书帖子《同样是点一下，我为什么选菜单栏？》（笔记 ID：6a583d75000000000503a862），突出固定入口、不占工作区及 Codex 专用范围。旧版“不扫描日志”说法未沿用，任务动画的数据读取范围以 PRIVACY.md 为准。
 
 ## 下载
 
-首屏唯一下载按钮直达 GitHub Releases 的 v0.2.0 ZIP，网站不存储或代理安装包。版本说明、校验文件对应同一版本。
+首屏唯一下载按钮直达 GitHub Releases 的 v0.3.0 ZIP，网站不存储或代理安装包。版本说明、校验文件对应同一版本。
 
 发布新版 App 后同步更新 index.html 的版本号和相关链接，与仓库 README 保持一致。仅网站改动不影响安装产品，无需另发 App 版本。
 
-## 本次验证
+## 发布检查
 
-Chrome 中检查顶部、滑动视图和手机对比页。320、390、768px 下无页面横向溢出、顶部文字无碰撞、对比内容未裁切，定位最后一页正常。DOM 测试覆盖鼠标拖动与翻页阈值、取消与指针捕获释放、首尾边界、键盘、尺寸变化、减少动态效果、原生触摸/滚轮不被拦截，以及唯一下载入口。
+核对五张轮播图和指示点，检查窄屏上的面板、说明文字、首尾按钮和安装说明。确认官网与两份 README 的 ZIP、版本说明、校验文件指向同一次发布。对照 GitHub Releases 重新下载并校验安装包。

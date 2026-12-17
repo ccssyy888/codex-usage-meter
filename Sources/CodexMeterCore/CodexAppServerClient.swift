@@ -125,7 +125,9 @@ public final class CodexAppServerClient {
         return environment
     }
 
-    public var onSnapshot: ((RateLimitSnapshot, ResetCreditsSnapshot?) -> Void)?
+    public var onReady: (() -> Void)?
+    public var onSnapshot: ((RateLimitSnapshot, ResetCreditsSnapshot?, String?) -> Void)?
+    public var onAccountChanged: (() -> Void)?
     public var onSparseUpdate: ((RateLimitSnapshot) -> Void)?
     public var onFailure: ((Error) -> Void)?
 
@@ -134,8 +136,9 @@ public final class CodexAppServerClient {
     private var outputPipe: Pipe?
     private var errorPipe: Pipe?
     private var outputBuffer = JSONLineBuffer()
-    private var pendingRateLimitRequests = Set<Int>()
-    private var rateLimitTimeoutWorkItems: [Int: DispatchWorkItem] = [:]
+    private var pendingRequestID: Int?
+    private var discardPendingResponse = false
+    private var rateLimitTimeout: DispatchWorkItem?
     private var initializationTimeoutWorkItem: DispatchWorkItem?
     private var nextRequestID = 1
     private var initialized = false
@@ -156,12 +159,13 @@ public final class CodexAppServerClient {
         isRunning && initialized
     }
 
+    public var isReading: Bool { pendingRequestID != nil }
+
     public func start(executableURL: URL, clientVersion: String) throws {
         stop()
         stopping = false
         initialized = false
         nextRequestID = 1
-        pendingRateLimitRequests.removeAll()
         outputBuffer.reset()
         stderrBuffer.removeAll(keepingCapacity: true)
 
@@ -180,6 +184,7 @@ public final class CodexAppServerClient {
             let data = handle.availableData
             guard !data.isEmpty else { return }
             DispatchQueue.main.async {
+                guard self?.outputPipe === outputPipe else { return }
                 self?.consumeOutput(data)
             }
         }
@@ -187,6 +192,7 @@ public final class CodexAppServerClient {
             let data = handle.availableData
             guard !data.isEmpty else { return }
             DispatchQueue.main.async {
+                guard self?.errorPipe === errorPipe else { return }
                 self?.consumeErrorOutput(data)
             }
         }
@@ -228,19 +234,20 @@ public final class CodexAppServerClient {
         cleanupProcessHandles()
     }
 
-    public func requestRateLimits() {
+    public func requestRateLimits(_ read: QuotaRefreshPolicy.Read) {
+        guard pendingRequestID == nil else { return }
         guard initialized else {
             onFailure?(CodexAppServerError.notInitialized)
             return
         }
         let id = nextRequestID
         nextRequestID += 1
-        pendingRateLimitRequests.insert(id)
+        pendingRequestID = id
         do {
-            try write(AppServerProtocol.rateLimitsRequest(id: id))
+            try write(AppServerProtocol.rateLimitsRequest(id: id, read: read))
             scheduleRateLimitRequestTimeout(id: id)
         } catch {
-            pendingRateLimitRequests.remove(id)
+            clearPendingRequest()
             onFailure?(
                 CodexAppServerError.transportError(
                     DiagnosticSummary.redacted(error.localizedDescription)
@@ -284,6 +291,12 @@ public final class CodexAppServerClient {
                 try handleResponse(message, id: id)
                 return
             }
+            if message["method"] as? String == "account/updated" {
+                // Let the previous read drain before submitting a new one.
+                discardPendingResponse = isReading
+                onAccountChanged?()
+                return
+            }
             if let method = message["method"] as? String,
                method == "account/rateLimits/updated",
                let params = message["params"] {
@@ -299,13 +312,20 @@ public final class CodexAppServerClient {
     }
 
     private func handleResponse(_ message: [String: Any], id: Int) throws {
+        guard id == 0 ? !initialized : pendingRequestID == id else { return }
+        if id != 0 {
+            let discard = discardPendingResponse
+            clearPendingRequest()
+            if discard {
+                onReady?()
+                return
+            }
+        }
         if let error = message["error"] as? [String: Any] {
             let text = error["message"] as? String ?? MeterLocalization.text(
                 "error.request_failed",
                 fallback: "Codex app-server 请求失败。"
             )
-            pendingRateLimitRequests.remove(id)
-            cancelRateLimitRequestTimeout(id: id)
             if id == 0 {
                 initializationTimeoutWorkItem?.cancel()
                 initializationTimeoutWorkItem = nil
@@ -321,28 +341,22 @@ public final class CodexAppServerClient {
             initializationTimeoutWorkItem = nil
             initialized = true
             try write(AppServerProtocol.initializedNotification())
-            requestRateLimits()
+            onReady?()
             return
         }
 
-        guard pendingRateLimitRequests.remove(id) != nil else { return }
-        cancelRateLimitRequestTimeout(id: id)
         guard let result = message["result"] else {
             throw CodexAppServerError.invalidMessage
         }
         let resultData = try JSONSerialization.data(withJSONObject: result)
         let parsed = try RateLimitsResponseParser.parseReadResult(resultData)
-        onSnapshot?(parsed.snapshot, parsed.resetCredits)
+        onSnapshot?(parsed.snapshot, parsed.resetCredits, parsed.accountID)
     }
 
     private func cleanupProcessHandles() {
         initializationTimeoutWorkItem?.cancel()
         initializationTimeoutWorkItem = nil
-        for workItem in rateLimitTimeoutWorkItems.values {
-            workItem.cancel()
-        }
-        rateLimitTimeoutWorkItems.removeAll()
-        pendingRateLimitRequests.removeAll()
+        clearPendingRequest()
         outputPipe?.fileHandleForReading.readabilityHandler = nil
         errorPipe?.fileHandleForReading.readabilityHandler = nil
         process = nil
@@ -370,21 +384,24 @@ public final class CodexAppServerClient {
 
     private func scheduleRateLimitRequestTimeout(id: Int) {
         let workItem = DispatchWorkItem { [weak self] in
-            guard let self, self.pendingRateLimitRequests.remove(id) != nil else { return }
-            self.rateLimitTimeoutWorkItems.removeValue(forKey: id)
+            guard let self, self.pendingRequestID == id else { return }
+            self.clearPendingRequest()
             self.onFailure?(
                 CodexAppServerError.rateLimitRequestTimedOut(self.stderrSummary)
             )
         }
-        rateLimitTimeoutWorkItems[id] = workItem
+        rateLimitTimeout = workItem
         DispatchQueue.main.asyncAfter(
             deadline: .now() + Self.rateLimitRequestTimeout,
             execute: workItem
         )
     }
 
-    private func cancelRateLimitRequestTimeout(id: Int) {
-        rateLimitTimeoutWorkItems.removeValue(forKey: id)?.cancel()
+    private func clearPendingRequest() {
+        pendingRequestID = nil
+        discardPendingResponse = false
+        rateLimitTimeout?.cancel()
+        rateLimitTimeout = nil
     }
 }
 

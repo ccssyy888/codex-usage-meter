@@ -2,6 +2,41 @@ import CodexMeterCore
 import Foundation
 
 func runRateLimitTests() {
+    check("Pro 单周、Plus 双周期与菜单栏都按实际时长展示") {
+        let weekly = #"{"usedPercent":58,"windowDurationMins":10080,"resetsAt":20000}"#
+        let five = #"{"usedPercent":4,"windowDurationMins":300}"#
+        func sample(_ plan: String, _ first: String, _ second: String) throws -> RateLimitSnapshot {
+            let result = """
+            {"rateLimits":{"limitId":"codex","planType":"\(plan)","primary":\(first),"secondary":\(second)}}
+            """
+            return try RateLimitsResponseParser.parseReadResult(Data(result.utf8)).snapshot
+        }
+        let pro = try sample("prolite", weekly, "null")
+        expect(pro.planTitle == "Pro", "Pro 套餐名称错误")
+        expect(pro.displayWindows.map(\.title) == ["本周"], "单周额度不应显示 5 小时")
+        expect(pro.displayWindows.first?.remainingPercent == 42, "菜单栏应显示周剩余量")
+        let plus = try sample("plus", five, weekly)
+        expect(plus.planTitle == "Plus", "Plus 套餐名称错误")
+        expect(plus.displayWindows.map(\.title) == ["5 小时", "本周"], "双周期标题错误")
+        let reversed = try sample("pro", weekly, five)
+        expect(reversed.displayWindows.first?.remainingPercent == 96, "时长优先于套餐和位置")
+        let secondaryOnly = try sample("plus", "null", weekly)
+        expect(secondaryOnly.displayWindows == pro.displayWindows, "周额度出现在任一位置均应正确")
+        expect(plus.merging(pro).displayWindows == pro.displayWindows, "切换后不应保留重复的旧周额度")
+        let other = try sample("unknown", #"{"usedPercent":99,"windowDurationMins":15}"#, "null")
+        expect(other.displayWindows.map(\.title) == ["15 分钟"], "其他周期不能误报为 5 小时")
+    }
+
+    check("重置明细格式损坏仍可读取权威数量和账户归属") {
+        let result = try RateLimitsResponseParser.parseReadResult(Data("""
+        {"accountId":"A","rateLimits":{"limitId":"codex","primary":{"usedPercent":12}},
+         "rateLimitResetCredits":{"availableCount":2,"credits":[{"id":"r","expiresAt":"bad"}]}}
+        """.utf8))
+        expect(result.accountID == "A", "应识别缓存所属账户")
+        expect(result.snapshot.primary?.remainingPercent == 88, "有问题的明细不应破坏主额度")
+        expect(result.resetCredits?.availableCount == 2 && result.resetCredits?.credits == nil, "应保留次数")
+    }
+
     check("解析当前额度响应并选择 codex 主桶") {
         let data = Data(
             """

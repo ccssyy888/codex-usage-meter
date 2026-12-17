@@ -10,6 +10,10 @@
 
 "quota.five_hour" = "5 小时";
 "quota.weekly" = "本周";
+"quota.generic" = "额度";
+"quota.days" = "%d 天";
+"quota.hours" = "%d 小时";
+"quota.minutes" = "%d 分钟";
 "quota.remaining" = "剩余";
 "quota.remaining_percent" = "剩余 %d%%";
 "quota.data_unknown" = "数据未知";
@@ -20,6 +24,9 @@
 "quota.date_format" = "M月d日 HH:mm";
 
 "credits.title" = "额度重置";
+"credits.cached" = "上次 %@";
+"credits.unavailable" = "暂未获取";
+"credits.loading" = "正在获取到期时间…";
 "credits.count" = "%d 次";
 "credits.item" = "第 %d 次";
 "credits.expiry_unknown" = "到期时间未知";
@@ -39,7 +46,7 @@
 "picker.choose" = "选择";
 "picker.not_executable" = "所选文件不可执行。";
 
-"menubar.tooltip" = "Codex Usage Meter：五小时额度%@ · %@";
+"menubar.tooltip" = "Codex Usage Meter · %@ %@ · %@";
 
 "error.not_running" = "Codex app-server 未运行。";
 "error.not_initialized" = "Codex app-server 尚未初始化。";

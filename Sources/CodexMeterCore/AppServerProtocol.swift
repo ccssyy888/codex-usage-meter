@@ -19,11 +19,15 @@ public enum AppServerProtocol {
         try encode(["method": "initialized"])
     }
 
-    public static func rateLimitsRequest(id: Int) throws -> Data {
-        try encode([
+    public static func rateLimitsRequest(id: Int, read: QuotaRefreshPolicy.Read = .summary) throws -> Data {
+        var request: [String: Any] = [
             "method": "account/rateLimits/read",
             "id": id,
-        ])
+        ]
+        if read == .summary {
+            request["params"] = ["excludeResetCreditDetails": true]
+        }
+        return try encode(request)
     }
 
     private static func encode(_ object: [String: Any]) throws -> Data {
@@ -34,7 +38,7 @@ public enum AppServerProtocol {
 }
 
 public enum ReconnectPolicy {
-    private static let delays: [TimeInterval] = [1, 2, 5, 15, 30]
+    private static let delays: [TimeInterval] = [30, 60, 120, 300, 600, 900]
 
     public static func delay(forAttempt attempt: Int) -> TimeInterval {
         delays[min(max(0, attempt), delays.count - 1)]

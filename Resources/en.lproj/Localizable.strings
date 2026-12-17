@@ -10,6 +10,10 @@
 
 "quota.five_hour" = "5 hours";
 "quota.weekly" = "Weekly";
+"quota.generic" = "Quota";
+"quota.days" = "%d days";
+"quota.hours" = "%d hours";
+"quota.minutes" = "%d minutes";
 "quota.remaining" = "Remaining";
 "quota.remaining_percent" = "%d%% remaining";
 "quota.data_unknown" = "Data unavailable";
@@ -20,6 +24,9 @@
 "quota.date_format" = "MMM d, HH:mm";
 
 "credits.title" = "Reset credits";
+"credits.cached" = "Last seen %@";
+"credits.unavailable" = "Unavailable";
+"credits.loading" = "Fetching expiry…";
 "credits.count" = "%d available";
 "credits.item" = "Credit %d";
 "credits.expiry_unknown" = "Expiry unavailable";
@@ -39,7 +46,7 @@
 "picker.choose" = "Choose";
 "picker.not_executable" = "The selected file is not executable.";
 
-"menubar.tooltip" = "Codex Usage Meter: five-hour quota %@ · %@";
+"menubar.tooltip" = "Codex Usage Meter · %@ · %@ · %@";
 
 "error.not_running" = "Codex app-server is not running.";
 "error.not_initialized" = "Codex app-server is not initialized yet.";

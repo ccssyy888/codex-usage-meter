@@ -4,7 +4,7 @@ import SwiftUI
 
 struct MeterDetailView: View {
     static let contentWidth: CGFloat = 320
-    static let baseContentHeight: CGFloat = 246
+    static let baseContentHeight: CGFloat = 181
     static let maximumVisibleResetCredits = 6
 
     @Environment(\.colorScheme) private var colorScheme
@@ -17,16 +17,15 @@ struct MeterDetailView: View {
         VStack(spacing: 0) {
             toolbar
             Divider().overlay(Color.primary.opacity(0.10))
-            quotaRow(
-                title: MeterLocalization.text("quota.five_hour", fallback: "5 小时"),
-                window: model.snapshot?.primary
-            )
-            Divider().overlay(Color.primary.opacity(0.08))
-            quotaRow(
-                title: MeterLocalization.text("quota.weekly", fallback: "本周"),
-                window: model.snapshot?.secondary
-            )
-            Divider().overlay(Color.primary.opacity(0.08))
+            let windows = model.snapshot?.displayWindows ?? []
+            if windows.isEmpty {
+                quotaRow(title: MeterLocalization.text("quota.generic", fallback: "额度"), window: nil)
+                Divider()
+            }
+            ForEach(Array(windows.enumerated()), id: \.offset) { _, window in
+                quotaRow(title: window.title, window: window)
+                Divider().overlay(Color.primary.opacity(0.08))
+            }
             resetCreditsRow
             Divider().overlay(Color.primary.opacity(0.08))
             footer
@@ -53,6 +52,11 @@ struct MeterDetailView: View {
                 .foregroundStyle(Color.primary.opacity(0.60))
                 .lineLimit(1)
             Spacer(minLength: 12)
+            if let plan = model.snapshot?.planTitle {
+                Text(plan)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+            }
             Button(action: onRefresh) {
                 Image(systemName: "arrow.clockwise")
                     .font(.system(size: 13, weight: .semibold))
@@ -60,6 +64,7 @@ struct MeterDetailView: View {
                     .frame(width: 22, height: 22)
             }
             .buttonStyle(.plain)
+            .disabled(model.isRefreshing)
             .help(MeterLocalization.text("action.refresh", fallback: "立即刷新"))
 
             Menu {
@@ -144,7 +149,14 @@ struct MeterDetailView: View {
                     .tracking(0.15)
                     .foregroundStyle(Color.primary.opacity(0.82))
                 Spacer()
-                if let resetCredits = model.resetCredits {
+                if let date = model.creditCache.cachedCountDate {
+                    Text(MeterLocalization.format(
+                        "credits.cached", fallback: "上次 %@", QuotaFormatting.localTime(date) ?? ""
+                    ))
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                }
+                if let resetCredits = model.creditCache.value {
                     Text(
                         MeterLocalization.format(
                             "credits.count",
@@ -156,13 +168,14 @@ struct MeterDetailView: View {
                         .tracking(0.1)
                         .foregroundStyle(Color.primary.opacity(0.58))
                 } else {
-                    Text("--")
+                    Text(MeterLocalization.text("credits.unavailable", fallback: "暂未获取"))
+                        .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                 }
             }
             .frame(height: 34)
 
-            if let resetCredits = model.resetCredits {
+            if let resetCredits = model.creditCache.value {
                 let credits = resetCredits.creditsForDisplay
                 if !credits.isEmpty {
                     ScrollView(.vertical, showsIndicators: credits.count > Self.maximumVisibleResetCredits) {
@@ -246,19 +259,19 @@ struct MeterDetailView: View {
     }
 
     private var preferredContentHeight: CGFloat {
-        Self.preferredContentHeight(for: model.resetCredits)
+        Self.preferredContentHeight(for: model.creditCache.value, windowCount: model.snapshot?.displayWindows.count ?? 0)
     }
 
-    static func preferredContentHeight(for resetCredits: ResetCreditsSnapshot?) -> CGFloat {
-        let visibleCredits = min(
-            resetCredits?.creditsForDisplay.count ?? 0,
-            maximumVisibleResetCredits
-        )
-        return baseContentHeight + CGFloat(visibleCredits) * 22
+    static func preferredContentHeight(for resetCredits: ResetCreditsSnapshot?, windowCount: Int) -> CGFloat {
+        let visibleCredits = min(resetCredits?.availableCount ?? 0, maximumVisibleResetCredits)
+        return baseContentHeight + CGFloat(max(0, windowCount - 1)) * 65 + CGFloat(visibleCredits) * 22
     }
 
     private func resetCreditExpiration(_ date: Date?) -> String {
         guard let localTime = QuotaFormatting.localTime(date) else {
+            if model.isRefreshing && model.creditCache.needsDetails {
+                return MeterLocalization.text("credits.loading", fallback: "正在获取到期时间…")
+            }
             return MeterLocalization.text("credits.expiry_unknown", fallback: "到期时间未知")
         }
         return MeterLocalization.format("credits.expires", fallback: "%@ 到期", localTime)

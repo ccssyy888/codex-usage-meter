@@ -35,7 +35,8 @@ enum MeterConnectionStatus: Equatable {
 @MainActor
 final class MeterViewModel: ObservableObject {
     @Published private(set) var snapshot: RateLimitSnapshot?
-    @Published private(set) var resetCredits: ResetCreditsSnapshot?
+    @Published private(set) var creditCache = ResetCreditCache()
+    @Published private(set) var isRefreshing = false
     @Published private(set) var status: MeterConnectionStatus = .loading
     @Published private(set) var now = Date()
     @Published private(set) var isTaskRunning = false
@@ -45,10 +46,9 @@ final class MeterViewModel: ObservableObject {
     private let pathMonitor = NWPathMonitor()
     private let monitorQueue = DispatchQueue(label: "io.github.ccssyy888.CodexUsageMeter.network")
     private var tickTimer: Timer?
-    private var refreshTimer: Timer?
-    private var reconnectWorkItem: DispatchWorkItem?
+    private var refreshPolicy = QuotaRefreshPolicy()
+    private var panelVisible = false
     private var wakeObserver: NSObjectProtocol?
-    private var reconnectAttempt = 0
     private var stopped = true
     private let demoMode: Bool
     private let demoActivity: Bool
@@ -61,7 +61,7 @@ final class MeterViewModel: ObservableObject {
     }
 
     var remainingPercent: Int? {
-        snapshot?.primary?.remainingPercent
+        snapshot?.displayWindows.first?.remainingPercent
     }
 
     func start() {
@@ -76,25 +76,23 @@ final class MeterViewModel: ObservableObject {
         startActivityMonitor()
         installWakeObserver()
         startNetworkMonitor()
-        connect(resetBackoff: true)
+        connect()
     }
 
     func stop() {
         stopped = true
         activityMonitor.stop()
         isTaskRunning = false
-        reconnectWorkItem?.cancel()
-        reconnectWorkItem = nil
         tickTimer?.invalidate()
-        refreshTimer?.invalidate()
         tickTimer = nil
-        refreshTimer = nil
         pathMonitor.cancel()
         if let wakeObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
         }
         wakeObserver = nil
         client.stop()
+        refreshPolicy = QuotaRefreshPolicy()
+        isRefreshing = false
     }
 
     func refresh() {
@@ -103,23 +101,52 @@ final class MeterViewModel: ObservableObject {
             loadDemoData()
             return
         }
-        if client.isReady {
-            client.requestRateLimits()
-        } else if client.isRunning {
-            return
-        } else {
-            connect(resetBackoff: true)
-        }
+        refreshIfNeeded(.manual)
     }
 
-    func refreshIfStale(maxAge: TimeInterval = 30) {
-        guard let fetchedAt = snapshot?.fetchedAt else {
-            refresh()
+    func setPanelVisible(_ visible: Bool) {
+        panelVisible = visible
+        if visible { refreshIfNeeded(.openPanel) }
+    }
+
+    private func refreshIfNeeded(_ trigger: QuotaRefreshPolicy.Trigger = .timer) {
+        guard !stopped, !demoMode else { return }
+        let date = Date()
+        guard !client.isReading else { return }
+        if !client.isReady {
+            guard !client.isRunning, date >= (refreshPolicy.retryAt ?? .distantPast),
+                  status != .codexNotFound || trigger != .timer else { return }
+            connect()
             return
         }
-        if Date().timeIntervalSince(fetchedAt) >= maxAge {
-            refresh()
+        guard let read = refreshPolicy.begin(
+            at: date, active: isTaskRunning, panelVisible: panelVisible,
+            needsDetails: creditCache.needsDetails, trigger: trigger
+        ) else { return }
+        isRefreshing = true
+        client.requestRateLimits(read)
+    }
+
+    private func clearAccount() {
+        snapshot = nil
+        creditCache = ResetCreditCache()
+        refreshPolicy = QuotaRefreshPolicy()
+        isRefreshing = false
+        status = .loading
+    }
+
+    private func recordFailure(_ error: Error) {
+        isRefreshing = false
+        handle(error: error)
+        if status == .notLoggedIn {
+            snapshot = nil
+            creditCache = ResetCreditCache()
         }
+        let message = error.localizedDescription.lowercased()
+        refreshPolicy.failed(
+            at: Date(),
+            throttled: message.contains("429") || message.contains("too many requests")
+        )
     }
 
     func chooseCodexExecutable() {
@@ -148,18 +175,24 @@ final class MeterViewModel: ObservableObject {
         }
         UserDefaults.standard.set(url.path, forKey: DefaultsKey.codexPath)
         startActivityMonitor()
-        reconnectWorkItem?.cancel()
         client.stop()
-        connect(resetBackoff: true)
+        clearAccount()
+        connect()
     }
 
     private func bindClient() {
-        client.onSnapshot = { [weak self] snapshot, resetCredits in
+        client.onReady = { [weak self] in self?.refreshIfNeeded() }
+        client.onAccountChanged = { [weak self] in
+            self?.clearAccount()
+            self?.refreshIfNeeded()
+        }
+        client.onSnapshot = { [weak self] snapshot, resetCredits, accountID in
             guard let self else { return }
             self.snapshot = snapshot
-            self.resetCredits = resetCredits
+            self.creditCache.update(resetCredits, accountID: accountID, at: snapshot.fetchedAt)
+            self.refreshPolicy.succeeded(at: snapshot.fetchedAt, needsDetails: self.creditCache.needsDetails)
+            self.isRefreshing = false
             self.status = .connected
-            self.reconnectAttempt = 0
         }
         client.onSparseUpdate = { [weak self] update in
             guard let self else { return }
@@ -174,21 +207,15 @@ final class MeterViewModel: ObservableObject {
         }
         client.onFailure = { [weak self] error in
             guard let self else { return }
-            self.handle(error: error)
+            self.recordFailure(error)
             if (error as? CodexAppServerError)?.requiresConnectionRestart == true {
                 self.client.stop()
-                self.scheduleReconnect()
             }
         }
     }
 
-    private func connect(resetBackoff: Bool) {
+    private func connect() {
         guard !stopped else { return }
-        reconnectWorkItem?.cancel()
-        reconnectWorkItem = nil
-        if resetBackoff {
-            reconnectAttempt = 0
-        }
 
         let persistedPath = UserDefaults.standard.string(forKey: DefaultsKey.codexPath)
         guard let executableURL = CodexPathResolver.resolve(persistedPath: persistedPath) else {
@@ -207,20 +234,8 @@ final class MeterViewModel: ObservableObject {
                 ) as? String ?? "development"
             )
         } catch {
-            handle(error: error)
-            scheduleReconnect()
+            recordFailure(error)
         }
-    }
-
-    private func scheduleReconnect() {
-        guard !stopped else { return }
-        let delay = ReconnectPolicy.delay(forAttempt: reconnectAttempt)
-        reconnectAttempt += 1
-        let workItem = DispatchWorkItem { [weak self] in
-            self?.connect(resetBackoff: false)
-        }
-        reconnectWorkItem = workItem
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: workItem)
     }
 
     private func handle(error: Error) {
@@ -248,23 +263,18 @@ final class MeterViewModel: ObservableObject {
                     self.isTaskRunning = self.now.timeIntervalSince(self.demoStartedAt)
                         .truncatingRemainder(dividingBy: 8) < 5
                 }
+                if self.demoMode { return }
+                self.creditCache.expire(at: self.now)
+                self.refreshIfNeeded()
                 if self.status == .connected,
                    let fetchedAt = self.snapshot?.fetchedAt,
-                   self.now.timeIntervalSince(fetchedAt) > 90 {
+                   self.now.timeIntervalSince(fetchedAt) > QuotaRefreshPolicy.interval(active: self.isTaskRunning) + 30 {
                     self.status = .stale(nil)
                 }
             }
         }
         RunLoop.main.add(tickTimer, forMode: .common)
         self.tickTimer = tickTimer
-
-        let refreshTimer = Timer(timeInterval: 60, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                self?.refresh()
-            }
-        }
-        RunLoop.main.add(refreshTimer, forMode: .common)
-        self.refreshTimer = refreshTimer
     }
 
     private func installWakeObserver() {
@@ -274,7 +284,7 @@ final class MeterViewModel: ObservableObject {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor in
-                self?.refresh()
+                self?.refreshIfNeeded(.resume)
             }
         }
     }
@@ -285,6 +295,9 @@ final class MeterViewModel: ObservableObject {
         )
         activityMonitor.start(executableURL: executable) { [weak self] running in
             guard let self, !self.stopped else { return }
+            if self.isTaskRunning && !running {
+                self.refreshPolicy.taskEnded(at: Date())
+            }
             self.isTaskRunning = running
         }
     }
@@ -293,7 +306,7 @@ final class MeterViewModel: ObservableObject {
         pathMonitor.pathUpdateHandler = { [weak self] path in
             guard path.status == .satisfied else { return }
             Task { @MainActor in
-                self?.refreshIfStale(maxAge: 30)
+                self?.refreshIfNeeded(.resume)
             }
         }
         pathMonitor.start(queue: monitorQueue)
@@ -315,11 +328,11 @@ final class MeterViewModel: ObservableObject {
                 resetsAt: reference.addingTimeInterval(3 * 86_400 + 8 * 3_600)
             ),
             credits: nil,
-            planType: "demo",
+            planType: "plus",
             reachedType: nil,
             fetchedAt: reference.addingTimeInterval(-4)
         )
-        resetCredits = ResetCreditsSnapshot(
+        let resetCredits = ResetCreditsSnapshot(
             availableCount: 3,
             credits: [
                 ResetCredit(
@@ -342,6 +355,7 @@ final class MeterViewModel: ObservableObject {
                 ),
             ]
         )
+        creditCache.update(resetCredits, accountID: "demo", at: reference)
         status = .connected
     }
 }

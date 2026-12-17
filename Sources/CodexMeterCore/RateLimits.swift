@@ -14,6 +14,20 @@ public struct RateLimitWindow: Codable, Equatable, Sendable {
     public var remainingPercent: Int {
         min(100, max(0, Int((100 - usedPercent).rounded())))
     }
+
+    public var title: String {
+        switch windowDurationMins {
+        case 300: return MeterLocalization.text("quota.five_hour", fallback: "5 小时")
+        case 10_080: return MeterLocalization.text("quota.weekly", fallback: "本周")
+        case let minutes? where minutes > 0 && minutes % 1_440 == 0:
+            return MeterLocalization.format("quota.days", fallback: "%d 天", minutes / 1_440)
+        case let minutes? where minutes > 0 && minutes % 60 == 0:
+            return MeterLocalization.format("quota.hours", fallback: "%d 小时", minutes / 60)
+        case let minutes? where minutes > 0:
+            return MeterLocalization.format("quota.minutes", fallback: "%d 分钟", minutes)
+        default: return MeterLocalization.text("quota.generic", fallback: "额度")
+        }
+    }
 }
 
 public struct CreditsBalance: Codable, Equatable, Sendable {
@@ -55,11 +69,41 @@ public struct RateLimitSnapshot: Codable, Equatable, Sendable {
         self.fetchedAt = fetchedAt
     }
 
+    // A weekly-only account can have a 10,080-minute primary and no secondary.
+    public var displayWindows: [RateLimitWindow] {
+        let windows = [primary, secondary].compactMap { $0 }
+        if windows.count == 2, let duration = windows[1].windowDurationMins {
+            if duration == windows[0].windowDurationMins { return [windows[0]] }
+            if duration == 300 { return windows.reversed() }
+        }
+        return windows
+    }
+
+    public var planTitle: String? {
+        switch planType?.lowercased() {
+        case "pro", "prolite", "promax": return "Pro"
+        case "plus": return "Plus"
+        case "free": return "Free"
+        case "go": return "Go"
+        case "team", "business": return "Business"
+        case "enterprise": return "Enterprise"
+        case "edu": return "Edu"
+        default: return nil
+        }
+    }
+
     public func merging(_ update: RateLimitSnapshot) -> RateLimitSnapshot {
-        RateLimitSnapshot(
+        // A rolling update can move a window to the other slot. Don't retain
+        // the older copy in that case, but keep genuinely omitted windows.
+        var first = update.primary ?? primary
+        var second = update.secondary ?? secondary
+        if let duration = first?.windowDurationMins, second?.windowDurationMins == duration {
+            if update.primary == nil { first = nil } else { second = nil }
+        }
+        return RateLimitSnapshot(
             limitID: update.limitID ?? limitID,
-            primary: update.primary ?? primary,
-            secondary: update.secondary ?? secondary,
+            primary: first,
+            secondary: second,
             credits: update.credits ?? credits,
             planType: update.planType ?? planType,
             reachedType: update.reachedType ?? reachedType,
@@ -196,6 +240,15 @@ private struct ResetCreditsPayload: Decodable {
     let availableCount: Int
     let credits: [ResetCreditPayload]?
 
+    private enum CodingKeys: CodingKey { case availableCount, credits }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        availableCount = try container.decode(Int.self, forKey: .availableCount)
+        // Detail rows are optional. A new or incomplete row must not hide the count.
+        credits = try? container.decode([ResetCreditPayload].self, forKey: .credits)
+    }
+
     var value: ResetCreditsSnapshot {
         ResetCreditsSnapshot(
             availableCount: availableCount,
@@ -205,6 +258,7 @@ private struct ResetCreditsPayload: Decodable {
 }
 
 private struct ReadResultPayload: Decodable {
+    let accountId: String?
     let rateLimits: RateLimitPayload?
     let rateLimitsByLimitId: [String: RateLimitPayload]?
     let rateLimitResetCredits: ResetCreditsPayload?
@@ -232,11 +286,11 @@ public enum RateLimitsResponseParser {
     public static func parseReadResult(
         _ data: Data,
         now: Date = Date()
-    ) throws -> (snapshot: RateLimitSnapshot, resetCredits: ResetCreditsSnapshot?) {
+    ) throws -> (snapshot: RateLimitSnapshot, resetCredits: ResetCreditsSnapshot?, accountID: String?) {
         let result = try JSONDecoder().decode(ReadResultPayload.self, from: data)
         let main = preferredMainLimit(result)
         guard let main else { throw RateLimitsParsingError.missingMainLimit }
-        return (main.value(now: now), result.rateLimitResetCredits?.value)
+        return (main.value(now: now), result.rateLimitResetCredits?.value, result.accountId)
     }
 
     public static func parseUpdateParams(

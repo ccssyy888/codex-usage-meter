@@ -4,7 +4,7 @@ import Combine
 import SwiftUI
 
 @MainActor
-final class MenuBarController: NSObject {
+final class MenuBarController: NSObject, NSPopoverDelegate {
     private let viewModel: MeterViewModel
     private let statusItem: NSStatusItem
     private let popover: NSPopover
@@ -42,6 +42,7 @@ final class MenuBarController: NSObject {
 
     private func configurePopover() {
         popover.behavior = .transient
+        popover.delegate = self
         popover.animates = true
         popover.contentSize = NSSize(
             width: MeterDetailView.contentWidth,
@@ -84,12 +85,15 @@ final class MenuBarController: NSObject {
             .sink { [weak self] _ in self?.updateActivityAnimation() }
             .store(in: &cancellables)
 
-        viewModel.$resetCredits
-            .sink { [weak self] resetCredits in
-                self?.popover.contentSize = NSSize(
-                    width: MeterDetailView.contentWidth,
-                    height: MeterDetailView.preferredContentHeight(for: resetCredits)
+        viewModel.$snapshot.combineLatest(viewModel.$creditCache)
+            .map { snapshot, cache in
+                MeterDetailView.preferredContentHeight(
+                    for: cache.value, windowCount: snapshot?.displayWindows.count ?? 0
                 )
+            }
+            .removeDuplicates()
+            .sink { [weak self] height in
+                self?.popover.contentSize = NSSize(width: MeterDetailView.contentWidth, height: height)
             }
             .store(in: &cancellables)
     }
@@ -103,14 +107,17 @@ final class MenuBarController: NSObject {
         let quotaDescription = remaining.map {
             MeterLocalization.format("quota.remaining_percent", fallback: "剩余 %d%%", $0)
         } ?? MeterLocalization.text("quota.data_unknown", fallback: "数据未知")
+        let period = viewModel.snapshot?.displayWindows.first?.title
+            ?? MeterLocalization.text("quota.generic", fallback: "额度")
         button.toolTip = MeterLocalization.format(
             "menubar.tooltip",
-            fallback: "Codex Usage Meter：五小时额度%@ · %@",
+            fallback: "Codex Usage Meter：%@ %@ · %@",
+            period,
             quotaDescription,
             viewModel.status.title
         )
         button.setAccessibilityLabel("Codex Usage Meter")
-        button.setAccessibilityValue(quotaDescription)
+        button.setAccessibilityValue("\(period) \(quotaDescription)")
     }
 
     private func updateActivityAnimation() {
@@ -147,15 +154,21 @@ final class MenuBarController: NSObject {
     }
 
     @objc private func togglePopover() {
-        guard let button = statusItem.button else { return }
-
         if popover.isShown {
             popover.performClose(nil)
-            return
+        } else {
+            showPanel()
         }
+    }
 
-        viewModel.refreshIfStale(maxAge: 30)
+    func showPanel() {
+        guard let button = statusItem.button else { return }
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        viewModel.setPanelVisible(popover.isShown)
         popover.contentViewController?.view.window?.makeKey()
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        viewModel.setPanelVisible(false)
     }
 }

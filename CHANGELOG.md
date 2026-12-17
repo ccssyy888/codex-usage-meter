@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0 — 2026-12-17
+
+- Show the actual quota windows returned by Codex. Weekly-only accounts now see the weekly percentage in the menu bar, tooltip, and panel. When both windows are present, the five-hour percentage takes priority.
+- Show the plan name when recognized. Resize the panel as quota windows and reset credits change.
+- Fetch reset counts in the background and expiry dates on demand. Cache details in memory for up to an hour, label a missing count with the last known time for the same account, and clear old details on account changes or an explicit zero.
+- Poll every 3 minutes during local work and every 15 minutes when idle. Combine task-completion refreshes, avoid concurrent reads, and back off after failures. Opening the panel refreshes quota data at least 2 minutes old.
+- Look for a bundled CLI in ChatGPT.app and Codex.app if no selected or standalone executable is available.
+- Refresh English and Simplified Chinese screenshots and menu bar activity previews.
+
 ## 0.2.0 — 2026-09-13
 
 - Evaporate small grains upward from the menu bar badge while a local Codex task is in progress; stop when the task completes or is interrupted.

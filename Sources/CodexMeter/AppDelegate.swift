@@ -24,6 +24,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         viewModel.start()
+        if arguments.contains("--show-panel") {
+            menuBarController?.showPanel()
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -36,7 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func showDemoWindow(viewModel: MeterViewModel) {
         let height = MeterDetailView.preferredContentHeight(
-            for: ResetCreditsSnapshot(availableCount: 3, credits: nil)
+            for: ResetCreditsSnapshot(availableCount: 3, credits: nil), windowCount: 2
         )
         let window = NSWindow(
             contentRect: NSRect(
