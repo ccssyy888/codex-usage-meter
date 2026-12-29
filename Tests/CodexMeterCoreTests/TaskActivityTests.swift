@@ -33,13 +33,13 @@ func runTaskActivityTests() {
         state.append(Data([0x0A]))
         expect(state.activeTurnID == "turn-1", "完整事件应触发")
         state.append(event("task_started", turn: "turn-2"))
-        state.append(event("task_complete", turn: "turn-1"))
+        expect(!state.append(event("task_complete", turn: "turn-1")), "迟到的结束事件不能触发刷新")
         expect(state.activeTurnID == "turn-2", "上一轮迟到的结束事件不能停止当前轮")
         state.append(Data(#"{"type":"response_item","payload":{"type":"task_complete","turn_id":"turn-2"}}"#.utf8) + Data([0x0A]))
         state.append(Data(#"{"type":"event_msg","payload":{"type":"agent_message","message":"task_complete"}}"#.utf8) + Data([0x0A]))
         state.append(Data("invalid task_complete\n".utf8))
         expect(state.activeTurnID == "turn-2", "正文与损坏行不能改变状态")
-        state.append(event("turn_aborted", turn: nil))
+        expect(state.append(event("turn_aborted", turn: nil)), "当前轮中断应触发刷新")
         expect(state.activeTurnID == nil, "兼容没有 turn_id 的中断事件")
     }
 
@@ -48,6 +48,47 @@ func runTaskActivityTests() {
         state.append(Data(repeating: 65, count: 4 * 1_024 * 1_024 + 1))
         state.append(Data([0x0A]) + event("task_started"))
         expect(state.activeTurnID == "turn-1", "跳过超大行后应恢复")
+    }
+
+    check("同一轮读取中开始又结束的任务只报告一次，无需先显示运行中") {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data().write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        var tracker = TaskActivityTracker()
+        expect(!tracker.poll(openFiles: [file]) && !tracker.observedTaskEnd, "首次打开空文件不应刷新")
+        let handle = try FileHandle(forWritingTo: file)
+        defer { try? handle.close() }
+        let complete = event("task_started") + event("task_complete")
+        try handle.write(contentsOf: complete + Data(repeating: 65, count: 65_536) + Data([0x0A]))
+        expect(!tracker.poll(openFiles: [file]) && tracker.observedTaskEnd, "跨读取块不能丢掉短任务完成信号")
+        expect(!tracker.poll(openFiles: [file]) && !tracker.observedTaskEnd, "未变化的文件不能重复刷新")
+        try handle.write(contentsOf: event("task_complete") + event("turn_aborted", turn: nil))
+        expect(!tracker.poll(openFiles: [file]) && !tracker.observedTaskEnd, "无对应任务的结束事件应忽略")
+        let abort = event("task_started", turn: "short") + event("turn_aborted", turn: "short")
+        try handle.write(contentsOf: abort.dropLast())
+        expect(tracker.poll(openFiles: [file]) && !tracker.observedTaskEnd, "中断事件尚未写完")
+        try handle.write(contentsOf: Data([0x0A]))
+        expect(!tracker.poll(openFiles: [file]) && tracker.observedTaskEnd, "拼接完成的中断事件应生效")
+    }
+
+    check("首次读取、截断、截断后增长和文件替换的历史记录不触发任务结束刷新") {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let history = event("task_started") + event("task_complete")
+        let other = event("task_started", turn: "other") + event("turn_aborted", turn: "other")
+        try (history + other).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        var tracker = TaskActivityTracker()
+        expect(!tracker.poll(openFiles: [file]) && !tracker.observedTaskEnd, "历史完成事件不能触发刷新")
+        let handle = try FileHandle(forWritingTo: file)
+        defer { try? handle.close() }
+        try handle.truncate(atOffset: UInt64(history.count))
+        expect(!tracker.poll(openFiles: [file]) && !tracker.observedTaskEnd, "截断重读不能触发刷新")
+        try handle.truncate(atOffset: 0)
+        try handle.seek(toOffset: 0)
+        try handle.write(contentsOf: other + history)
+        expect(!tracker.poll(openFiles: [file]) && !tracker.observedTaskEnd, "校验点失效后重读不能触发刷新")
+        try (other + history + history).write(to: file, options: .atomic)
+        expect(!tracker.poll(openFiles: [file]) && !tracker.observedTaskEnd, "替换文件重读不能触发刷新")
     }
 
     check("启动时恢复运行状态，并正确处理多任务、进程退出与文件替换") {
@@ -66,6 +107,7 @@ func runTaskActivityTests() {
         try handle.write(contentsOf: event("task_complete", turn: "turn-2"))
         try handle.close()
         expect(tracker.poll(openFiles: [first, second]), "另一任务运行时应继续动画")
+        expect(tracker.observedTaskEnd, "并行任务结束信号应独立于整体运行状态")
         expect(!tracker.poll(openFiles: [first]), "进程不再持有文件时应移除该任务")
         try event("task_started", turn: "replaced").write(to: first, options: .atomic)
         expect(tracker.poll(openFiles: [first]), "文件替换后应重新识别")

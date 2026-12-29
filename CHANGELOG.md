@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.1 — 2026-12-29
+
+- Reconnect the meter's local Codex process when a previously working sign-in expires. Clear old account data and back off if the fresh connection still cannot sign in.
+- Use the matching Codex quota from the same response when the main entry lacks a usable window. Preserve actual zero balances and weekly-only plans.
+- Check quota at reset time, coalescing overlapping windows and respecting pending requests and rate limits.
+- Show refresh progress and the remaining wait before a manual refresh or automatic retry.
+- Keep valid reset credit details when a row is malformed. Retry missing dates while the panel is open.
+- Detect short tasks that start and finish between checks in tracked sessions. Resolve the selected executable path once per process scan.
+
 ## 0.3.0 — 2026-12-17
 
 - Show the actual quota windows returned by Codex. Weekly-only accounts now see the weekly percentage in the menu bar, tooltip, and panel. When both windows are present, the five-hour percentage takes priority.

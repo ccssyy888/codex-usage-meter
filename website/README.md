@@ -22,14 +22,14 @@
 
 - assets/app-icon.png：由 Resources/AppIcon.icns 导出，缩至 128px。
 - `assets/product.jpg` 使用示例桌面、原生菜单栏图标与 v0.3.0 Pro 面板。英文版见 `docs/images/desktop-en-v0.3.0.jpg`。
-- `assets/quota-pro.png` 与 `assets/quota-panel.png` 分别对应 `docs/images/overview-pro-zh-cn-v0.3.0.png` 和 `docs/images/overview-plus-zh-cn-v0.3.0.png`。两种布局都由 SwiftUI 面板使用模拟数据渲染。
+- `assets/quota-pro.png` 与 `assets/quota-panel.png` 分别对应 `docs/images/overview-pro-zh-cn-v0.3.1.png` 和 `docs/images/overview-plus-zh-cn-v0.3.1.png`。两种布局都由 SwiftUI 面板使用模拟数据渲染。
 - `assets/menubar.jpg` 为原有的收起状态示意图。`assets/activity.gif` 来自 `docs/images/activity-zh-cn-v0.3.0.gif`，开启减少动态效果时使用 `assets/activity-still.png`。
 
 产品画面为示例数据。文案参考作者的小红书帖子《同样是点一下，我为什么选菜单栏？》（笔记 ID：6a583d75000000000503a862），突出固定入口、不占工作区及 Codex 专用范围。旧版“不扫描日志”说法未沿用，任务动画的数据读取范围以 PRIVACY.md 为准。
 
 ## 下载
 
-首屏唯一下载按钮直达 GitHub Releases 的 v0.3.0 ZIP，网站不存储或代理安装包。版本说明、校验文件对应同一版本。
+首屏唯一下载按钮直达 GitHub Releases 的 v0.3.1 ZIP，网站不存储或代理安装包。版本说明、校验文件对应同一版本。
 
 发布新版 App 后同步更新 index.html 的版本号和相关链接，与仓库 README 保持一致。仅网站改动不影响安装产品，无需另发 App 版本。
 

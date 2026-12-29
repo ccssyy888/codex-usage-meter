@@ -5,9 +5,9 @@
 <h2 align="center"><a href="https://ccssyy888.github.io/codex-usage-meter/">访问官网与下载 →</a></h2>
 
 <p align="center">
-  <a href="https://github.com/ccssyy888/codex-usage-meter/releases/download/v0.3.0/Codex-Usage-Meter-v0.3.0-macOS.zip">直接下载 v0.3.0</a> ·
-  <a href="https://github.com/ccssyy888/codex-usage-meter/releases/tag/v0.3.0">版本说明</a> ·
-  <a href="https://github.com/ccssyy888/codex-usage-meter/releases/download/v0.3.0/Codex-Usage-Meter-v0.3.0-macOS.zip.sha256">校验文件</a> ·
+  <a href="https://github.com/ccssyy888/codex-usage-meter/releases/download/v0.3.1/Codex-Usage-Meter-v0.3.1-macOS.zip">直接下载 v0.3.1</a> ·
+  <a href="https://github.com/ccssyy888/codex-usage-meter/releases/tag/v0.3.1">版本说明</a> ·
+  <a href="https://github.com/ccssyy888/codex-usage-meter/releases/download/v0.3.1/Codex-Usage-Meter-v0.3.1-macOS.zip.sha256">校验文件</a> ·
   <a href="README.en.md">English</a>
 </p>
 
@@ -18,11 +18,13 @@
     <img src="website/assets/product.jpg" width="900" alt="Mac 菜单栏显示 72，展开 Pro 面板可见本周剩余 72% 和 2 次可用重置">
   </a>
 </p>
-<p align="center"><sub>v0.3.0 桌面示意图，面板使用模拟数据。</sub></p>
+<p align="center"><sub>桌面示意图，面板使用模拟数据。</sub></p>
+
+**v0.3.1** 修复了登录状态过期后额度一直显示横杠的问题。应用会重新连接本机 Codex，并在额度重置时自动查询。手动刷新暂不可用时，面板会显示等待时间。
 
 ## 菜单栏里的数字代表什么
 
-**v0.3.0 会根据 Codex 返回的额度周期调整显示。** 点击菜单栏数字，查看各周期的剩余百分比、倒计时和下次刷新时间。
+**菜单栏按 Codex 实际返回的额度周期显示。** 点击菜单栏数字，查看各周期的剩余百分比、倒计时和下次刷新时间。
 
 | 账户示例 | 菜单栏 | 展开面板 |
 | --- | --- | --- |
@@ -30,14 +32,14 @@
 | Plus 同时有两种额度 | 5 小时剩余百分比 | 同时显示 5 小时和本周额度 |
 
 <p align="center">
-  <img src="docs/images/overview-pro-zh-cn-v0.3.0.png" width="320" alt="Pro 示例，本周剩余 72%，可重置 2 次">
-  <img src="docs/images/overview-plus-zh-cn-v0.3.0.png" width="320" alt="Plus 示例，5 小时剩余 84%，本周剩余 46%，可重置 2 次">
+  <img src="docs/images/overview-pro-zh-cn-v0.3.1.png" width="320" alt="Pro 示例，本周剩余 72%，可重置 2 次">
+  <img src="docs/images/overview-plus-zh-cn-v0.3.1.png" width="320" alt="Plus 示例，5 小时剩余 84%，本周剩余 46%，可重置 2 次">
 </p>
 
 ## 查看重置次数和任务状态
 
-- **额度重置**　后台查询可用次数，展开面板时按需获取每次重置的到期时间。明细暂缺时仍可显示已知次数。应用不会使用重置。
-- **自动刷新**　本机有任务运行时每 3 分钟查询一次，空闲时每 15 分钟一次。任务结束后合并刷新。打开面板时，若数据已超过 2 分钟，也会刷新。请求失败后逐步延长重试间隔。
+- **额度重置**　后台查询可用次数，展开面板时按需获取每次重置的到期时间。明细不全时保留已知次数和有效日期，面板打开期间自动补查。应用不会使用重置。
+- **自动刷新**　本机有任务运行时每 3 分钟查询一次，空闲时每 15 分钟一次。合并任务结束后的刷新请求，包括两次检查之间完成的短任务。打开面板时，若数据已超过 2 分钟，也会刷新。请求失败后逐步延长重试间隔。
 - **本地任务**　任务执行或等待工具返回时，图标上方会出现颗粒动画。所有本地任务结束或中断后，动画停止。它不计量 Token，也不显示其他设备上的任务。
 - **系统集成**　支持简体中文和英文，遵循 macOS「减少动态效果」设置，不显示 Dock 图标。
 
@@ -63,7 +65,7 @@
 将 ZIP 和校验文件放在同一目录，在该目录运行以下命令检查下载是否完整。
 
 ```bash
-shasum -a 256 -c Codex-Usage-Meter-v0.3.0-macOS.zip.sha256
+shasum -a 256 -c Codex-Usage-Meter-v0.3.1-macOS.zip.sha256
 ```
 
 ## 数据与隐私
@@ -89,7 +91,7 @@ swift run --disable-sandbox CodexMeterCoreTests
 open -n "outputs/Codex Usage Meter.app" --args --demo --demo-activity
 ```
 
-本次已核对独立 CLI `0.154.0` 和桌面端内置 CLI `0.178.0-alpha.5` 的额度响应。Codex 协议更新后可能需要适配。
+本次已核对独立 CLI `0.154.0` 和桌面端内置 CLI `0.180.0-alpha.5.1` 的额度响应。Codex 协议更新后可能需要适配。
 
 ## 反馈
 

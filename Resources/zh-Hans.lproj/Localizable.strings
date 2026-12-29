@@ -38,6 +38,10 @@
 "update.minutes_ago" = "%d 分钟前更新";
 
 "action.refresh" = "立即刷新";
+"action.refreshing" = "正在刷新…";
+"action.cooldown" = "%d 秒后可刷新";
+"action.throttled" = "已限流，%@ 后重试";
+"action.retry" = "%@ 后重试";
 "action.choose_codex" = "选择 Codex…";
 "action.quit" = "退出 Codex Usage Meter";
 

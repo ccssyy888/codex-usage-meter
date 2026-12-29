@@ -245,8 +245,17 @@ private struct ResetCreditsPayload: Decodable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         availableCount = try container.decode(Int.self, forKey: .availableCount)
-        // Detail rows are optional. A new or incomplete row must not hide the count.
-        credits = try? container.decode([ResetCreditPayload].self, forKey: .credits)
+        // A malformed detail must not hide the count or the remaining rows.
+        guard var rows = try? container.nestedUnkeyedContainer(forKey: .credits) else {
+            credits = nil
+            return
+        }
+        var valid: [ResetCreditPayload] = []
+        while !rows.isAtEnd {
+            let row = try rows.superDecoder()
+            if let credit = try? ResetCreditPayload(from: row) { valid.append(credit) }
+        }
+        credits = valid.isEmpty && rows.currentIndex > 0 ? nil : valid
     }
 
     var value: ResetCreditsSnapshot {
@@ -288,9 +297,8 @@ public enum RateLimitsResponseParser {
         now: Date = Date()
     ) throws -> (snapshot: RateLimitSnapshot, resetCredits: ResetCreditsSnapshot?, accountID: String?) {
         let result = try JSONDecoder().decode(ReadResultPayload.self, from: data)
-        let main = preferredMainLimit(result)
-        guard let main else { throw RateLimitsParsingError.missingMainLimit }
-        return (main.value(now: now), result.rateLimitResetCredits?.value, result.accountId)
+        guard let main = preferredMainLimit(result, now: now) else { throw RateLimitsParsingError.missingMainLimit }
+        return (main, result.rateLimitResetCredits?.value, result.accountId)
     }
 
     public static func parseUpdateParams(
@@ -301,11 +309,16 @@ public enum RateLimitsResponseParser {
         return update.rateLimits.value(now: now)
     }
 
-    private static func preferredMainLimit(_ result: ReadResultPayload) -> RateLimitPayload? {
-        if let direct = result.rateLimits,
-           direct.limitId == nil || direct.limitId == "codex" {
-            return direct
+    private static func preferredMainLimit(_ result: ReadResultPayload, now: Date) -> RateLimitSnapshot? {
+        func main(_ payload: RateLimitPayload?) -> RateLimitSnapshot? {
+            guard let payload, payload.limitId == nil || payload.limitId == "codex" else { return nil }
+            return payload.value(now: now)
         }
-        return result.rateLimitsByLimitId?["codex"]
+        let direct = main(result.rateLimits)
+        if let direct, direct.hasQuotaWindowUpdate { return direct }
+        // Only fill an empty primary response from the same request's Codex bucket.
+        // Never resurrect a second window omitted by a valid weekly-only response.
+        guard let fallback = main(result.rateLimitsByLimitId?["codex"]) else { return direct }
+        return direct?.merging(fallback) ?? fallback
     }
 }

@@ -14,8 +14,9 @@ struct MeterDetailView: View {
     let onQuit: () -> Void
 
     var body: some View {
+        let refreshState = model.manualRefreshState
         VStack(spacing: 0) {
-            toolbar
+            toolbar(refreshState)
             Divider().overlay(Color.primary.opacity(0.10))
             let windows = model.snapshot?.displayWindows ?? []
             if windows.isEmpty {
@@ -28,7 +29,7 @@ struct MeterDetailView: View {
             }
             resetCreditsRow
             Divider().overlay(Color.primary.opacity(0.08))
-            footer
+            footer(refreshState)
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 12)
@@ -41,7 +42,7 @@ struct MeterDetailView: View {
         }
     }
 
-    private var toolbar: some View {
+    private func toolbar(_ refreshState: QuotaRefreshPolicy.ManualState) -> some View {
         HStack(spacing: 8) {
             Circle()
                 .fill(statusColor)
@@ -57,15 +58,24 @@ struct MeterDetailView: View {
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(.secondary)
             }
+            let refreshLabel = refreshMessage(refreshState)
+                ?? MeterLocalization.text("action.refresh", fallback: "立即刷新")
             Button(action: onRefresh) {
-                Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Color.primary.opacity(0.70))
-                    .frame(width: 22, height: 22)
+                Group {
+                    if refreshState == .refreshing {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Color.primary.opacity(refreshState == .ready ? 0.70 : 0.32))
+                    }
+                }
+                .frame(width: 22, height: 22)
             }
             .buttonStyle(.plain)
-            .disabled(model.isRefreshing)
-            .help(MeterLocalization.text("action.refresh", fallback: "立即刷新"))
+            .disabled(refreshState != .ready)
+            .accessibilityLabel(refreshLabel)
+            .help(refreshLabel)
 
             Menu {
                 Button(
@@ -207,13 +217,32 @@ struct MeterDetailView: View {
         }
     }
 
-    private var footer: some View {
+    private func refreshMessage(_ state: QuotaRefreshPolicy.ManualState) -> String? {
+        switch state {
+        case .ready: return nil
+        case .refreshing: return MeterLocalization.text("action.refreshing", fallback: "正在刷新…")
+        case let .cooldown(seconds):
+            return MeterLocalization.format("action.cooldown", fallback: "%d 秒后可刷新", seconds)
+        case let .retry(seconds, throttled):
+            let interval = String(format: "%d:%02d", seconds / 60, seconds % 60)
+            return throttled
+                ? MeterLocalization.format("action.throttled", fallback: "已限流，%@ 后重试", interval)
+                : MeterLocalization.format("action.retry", fallback: "%@ 后重试", interval)
+        }
+    }
+
+    private func footer(_ refreshState: QuotaRefreshPolicy.ManualState) -> some View {
         HStack(spacing: 4) {
-            Text(QuotaFormatting.relativeUpdateTime(from: model.snapshot?.fetchedAt, now: model.now))
+            let updated = QuotaFormatting.relativeUpdateTime(from: model.snapshot?.fetchedAt, now: model.now)
+            let refresh = refreshMessage(refreshState)
+            Text(refresh == nil ? updated : detailMessage ?? updated)
+                .lineLimit(1)
+                .help(detailMessage ?? updated)
             Spacer()
-            if let message = detailMessage {
+            if let message = refresh ?? detailMessage {
                 Text(message)
                     .lineLimit(1)
+                    .layoutPriority(refresh == nil ? 0 : 1)
                     .help(message)
             }
         }

@@ -109,7 +109,27 @@ func runProtocolAndFormattingTests() {
         expect(summary.contains("~/.codex/auth.json"), "用户目录应替换为波浪号")
     }
 
-    check("只有连接级错误要求重启") {
+    check("登录过期时重建额度连接，限流和普通错误保留连接") {
+        for error in [
+            CodexAppServerError.protocolError("401 Unauthorized: Your authentication token has expired"),
+            .protocolError("Rate limits request failed: HTTP 401", code: -32000),
+            .protocolError("Request failed", code: 401),
+            .protocolError("token_expired"),
+        ] {
+            expect(error.isAuthenticationFailure && error.requiresConnectionRestart, "旧登录不可继续复用")
+        }
+        for error in [
+            CodexAppServerError.protocolError("HTTP 429: Too many login attempts"),
+            .protocolError("Please retry later", code: 429),
+        ] {
+            expect(error.isThrottled && !error.isAuthenticationFailure, "限流不得触发登录恢复")
+            expect(!error.requiresConnectionRestart, "限流应保留连接并等待退避")
+        }
+        expect(!CodexAppServerError.protocolError("Request 14019 failed").requiresConnectionRestart,
+               "请求编号中的 401 不能触发重连")
+    }
+
+    check("连接超时或进程退出需要重启，普通协议错误无需重启") {
         expect(CodexAppServerError.initializationTimedOut(nil).requiresConnectionRestart, "初始化超时应重启")
         expect(CodexAppServerError.rateLimitRequestTimedOut(nil).requiresConnectionRestart, "刷新超时应重启")
         expect(CodexAppServerError.processTerminated(nil).requiresConnectionRestart, "进程退出应重启")

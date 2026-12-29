@@ -64,6 +64,14 @@ final class MeterViewModel: ObservableObject {
         snapshot?.displayWindows.first?.remainingPercent
     }
 
+    var manualRefreshState: QuotaRefreshPolicy.ManualState {
+        if demoMode { return .ready }
+        if isRefreshing || status == .loading || client.isReading || (client.isRunning && !client.isReady) {
+            return .refreshing
+        }
+        return refreshPolicy.manualState(at: now)
+    }
+
     func start() {
         guard stopped else { return }
         stopped = false
@@ -121,7 +129,8 @@ final class MeterViewModel: ObservableObject {
         }
         guard let read = refreshPolicy.begin(
             at: date, active: isTaskRunning, panelVisible: panelVisible,
-            needsDetails: creditCache.needsDetails, trigger: trigger
+            needsDetails: creditCache.needsDetails, trigger: trigger,
+            resetDates: snapshot?.displayWindows.compactMap(\.resetsAt) ?? []
         ) else { return }
         isRefreshing = true
         client.requestRateLimits(read)
@@ -136,17 +145,25 @@ final class MeterViewModel: ObservableObject {
     }
 
     private func recordFailure(_ error: Error) {
+        let serverError = error as? CodexAppServerError
+        if serverError?.requiresConnectionRestart == true {
+            client.stop()
+        }
         isRefreshing = false
         handle(error: error)
         if status == .notLoggedIn {
+            // A long-lived CLI can keep an expired login after the account changes.
+            // Allow one fresh connection on the next tick. Without a previous
+            // snapshot, further failures follow the normal retry schedule.
+            if case .protocolError? = serverError, snapshot != nil {
+                clearAccount()
+                return
+            }
             snapshot = nil
             creditCache = ResetCreditCache()
         }
-        let message = error.localizedDescription.lowercased()
-        refreshPolicy.failed(
-            at: Date(),
-            throttled: message.contains("429") || message.contains("too many requests")
-        )
+        now = Date()
+        refreshPolicy.failed(at: now, throttled: serverError?.isThrottled == true)
     }
 
     func chooseCodexExecutable() {
@@ -188,6 +205,7 @@ final class MeterViewModel: ObservableObject {
         }
         client.onSnapshot = { [weak self] snapshot, resetCredits, accountID in
             guard let self else { return }
+            self.now = snapshot.fetchedAt
             self.snapshot = snapshot
             self.creditCache.update(resetCredits, accountID: accountID, at: snapshot.fetchedAt)
             self.refreshPolicy.succeeded(at: snapshot.fetchedAt, needsDetails: self.creditCache.needsDetails)
@@ -206,11 +224,7 @@ final class MeterViewModel: ObservableObject {
             }
         }
         client.onFailure = { [weak self] error in
-            guard let self else { return }
-            self.recordFailure(error)
-            if (error as? CodexAppServerError)?.requiresConnectionRestart == true {
-                self.client.stop()
-            }
+            self?.recordFailure(error)
         }
     }
 
@@ -243,7 +257,7 @@ final class MeterViewModel: ObservableObject {
         let normalized = message.lowercased()
         if error is RateLimitsParsingError {
             status = .incompatible(message)
-        } else if normalized.contains("login") || normalized.contains("authentication") || normalized.contains("unauthorized") {
+        } else if (error as? CodexAppServerError)?.isAuthenticationFailure == true {
             status = .notLoggedIn
         } else if normalized.contains("method not found") {
             status = .incompatible(message)
@@ -293,9 +307,9 @@ final class MeterViewModel: ObservableObject {
         let executable = CodexPathResolver.resolve(
             persistedPath: UserDefaults.standard.string(forKey: DefaultsKey.codexPath)
         )
-        activityMonitor.start(executableURL: executable) { [weak self] running in
+        activityMonitor.start(executableURL: executable) { [weak self] running, ended in
             guard let self, !self.stopped else { return }
-            if self.isTaskRunning && !running {
+            if ended {
                 self.refreshPolicy.taskEnded(at: Date())
             }
             self.isTaskRunning = running

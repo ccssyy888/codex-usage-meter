@@ -8,7 +8,7 @@ final class TaskActivityMonitor {
     private var tracker = TaskActivityTracker()
     private var lastRunning: Bool?
 
-    func start(executableURL: URL?, onChange: @escaping (Bool) -> Void) {
+    func start(executableURL: URL?, onChange: @escaping (_ running: Bool, _ ended: Bool) -> Void) {
         queue.async { [self] in
             timer?.cancel()
             tracker = TaskActivityTracker()
@@ -18,9 +18,10 @@ final class TaskActivityMonitor {
             timer.setEventHandler { [weak self] in
                 guard let self else { return }
                 let running = self.tracker.poll(openFiles: CodexSessionFiles.openFiles(executableURL: executableURL))
-                guard running != self.lastRunning else { return }
+                let ended = !running && (self.lastRunning == true || self.tracker.observedTaskEnd)
+                guard running != self.lastRunning || ended else { return }
                 self.lastRunning = running
-                DispatchQueue.main.async { onChange(running) }
+                DispatchQueue.main.async { onChange(running, ended) }
             }
             self.timer = timer
             timer.resume()

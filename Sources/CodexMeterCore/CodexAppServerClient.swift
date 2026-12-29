@@ -3,7 +3,7 @@ import Foundation
 public enum CodexAppServerError: LocalizedError {
     case notRunning
     case notInitialized
-    case protocolError(String)
+    case protocolError(String, code: Int? = nil)
     case invalidMessage
     case initializationTimedOut(String?)
     case rateLimitRequestTimedOut(String?)
@@ -17,7 +17,7 @@ public enum CodexAppServerError: LocalizedError {
             return MeterLocalization.text("error.not_running", fallback: "Codex app-server 未运行。")
         case .notInitialized:
             return MeterLocalization.text("error.not_initialized", fallback: "Codex app-server 尚未初始化。")
-        case let .protocolError(message):
+        case let .protocolError(message, _):
             return message
         case .invalidMessage:
             return MeterLocalization.text(
@@ -54,12 +54,30 @@ public enum CodexAppServerError: LocalizedError {
         }
     }
 
+    public var isThrottled: Bool {
+        if case .protocolError(_, code: 429) = self { return true }
+        let text = localizedDescription.lowercased()
+        return text.contains("too many requests") || text.range(of: #"\b429\b"#, options: .regularExpression) != nil
+    }
+
+    public var isAuthenticationFailure: Bool {
+        guard !isThrottled else { return false }
+        if case .protocolError(_, code: 401) = self { return true }
+        let text = localizedDescription.lowercased()
+        return text.range(of: #"\b401\b"#, options: .regularExpression) != nil
+            || text.contains("unauthorized") || text.contains("authentication")
+            || text.contains("login") || text.contains("not logged in")
+            || text.contains("token_expired") || text.contains("token has expired")
+    }
+
     public var requiresConnectionRestart: Bool {
         switch self {
         case .notRunning, .initializationTimedOut, .rateLimitRequestTimedOut,
              .initializationFailed, .transportError, .processTerminated:
             return true
-        case .notInitialized, .protocolError, .invalidMessage:
+        case .protocolError:
+            return isAuthenticationFailure
+        case .notInitialized, .invalidMessage:
             return false
         }
     }
@@ -264,7 +282,10 @@ public final class CodexAppServerClient {
     }
 
     private func consumeOutput(_ data: Data) {
+        let source = outputPipe
         for line in outputBuffer.append(data) {
+            // A failure can close the old account's connection mid-batch.
+            guard outputPipe === source else { break }
             handleLine(line)
         }
     }
@@ -333,7 +354,7 @@ public final class CodexAppServerClient {
                     DiagnosticSummary.redacted(text)
                 )
             }
-            throw CodexAppServerError.protocolError(DiagnosticSummary.redacted(text))
+            throw CodexAppServerError.protocolError(DiagnosticSummary.redacted(text), code: error["code"] as? Int)
         }
 
         if id == 0 {

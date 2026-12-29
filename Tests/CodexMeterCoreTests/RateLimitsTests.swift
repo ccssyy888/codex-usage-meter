@@ -27,6 +27,24 @@ func runRateLimitTests() {
         expect(other.displayWindows.map(\.title) == ["15 分钟"], "其他周期不能误报为 5 小时")
     }
 
+    check("主额度缺少可用周期时只采用同一响应的 Codex 备用额度") {
+        func sample(_ direct: String, _ other: String = "codex") throws -> RateLimitSnapshot {
+            try RateLimitsResponseParser.parseReadResult(Data("""
+            {"rateLimits":{"limitId":"codex","planType":"pro","primary":\(direct),"secondary":null},
+             "rateLimitsByLimitId":{"codex":{"limitId":"\(other)","secondary":{"usedPercent":3,"windowDurationMins":10080}}}}
+            """.utf8)).snapshot
+        }
+        let fallback = try sample("null")
+        expect(fallback.planTitle == "Pro" && fallback.displayWindows.first?.remainingPercent == 97,
+               "主字段为空应保留套餐并使用备用周期")
+        let partial = try sample(#"{"windowDurationMins":300}"#)
+        expect(partial.displayWindows == fallback.displayWindows, "缺失用量不能当作有效周期")
+        let primary = try sample(#"{"usedPercent":100,"windowDurationMins":300}"#)
+        expect(primary.displayWindows.map(\.remainingPercent) == [0], "真实零额度不能被备用数据替换或补入额外周期")
+        let mismatch = try sample("null", "other_model")
+        expect(mismatch.displayWindows.isEmpty, "冲突的模型标识不得覆盖主额度")
+    }
+
     check("重置明细格式损坏仍可读取权威数量和账户归属") {
         let result = try RateLimitsResponseParser.parseReadResult(Data("""
         {"accountId":"A","rateLimits":{"limitId":"codex","primary":{"usedPercent":12}},

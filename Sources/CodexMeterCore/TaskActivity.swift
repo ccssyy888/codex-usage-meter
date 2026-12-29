@@ -10,6 +10,7 @@ public enum CodexSessionFiles {
         let count = pids.withUnsafeMutableBytes {
             proc_listallpids($0.baseAddress, Int32($0.count))
         }
+        let resolvedExecutable = executableURL?.resolvingSymlinksInPath()
         var result = Set<URL>()
         for pid in pids.prefix(max(0, min(Int(count), capacity))) where pid > 0 {
             var path = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
@@ -19,7 +20,7 @@ public enum CodexSessionFiles {
             guard length > 0 else { continue }
             let executable = URL(fileURLWithPath: String(cString: path))
             guard executable.lastPathComponent == "codex"
-                || executable == executableURL?.resolvingSymlinksInPath() else { continue }
+                || executable == resolvedExecutable else { continue }
 
             let size = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
             guard size > 0 else { continue }
@@ -63,10 +64,17 @@ public struct TaskActivityState {
 
     public init() {}
 
-    public mutating func append(_ data: Data) {
+    /// A turn can start and end within the same chunk, leaving no active ID.
+    @discardableResult
+    public mutating func append(_ data: Data) -> Bool {
+        var ended = false
         for part in data.split(separator: 0x0A, omittingEmptySubsequences: false).enumerated() {
             if part.offset > 0 {
-                if !discardingOversizedLine { consumeLine(pending) }
+                if !discardingOversizedLine {
+                    let wasRunning = activeTurnID != nil
+                    consumeLine(pending)
+                    if wasRunning && activeTurnID == nil { ended = true }
+                }
                 pending.removeAll(keepingCapacity: true)
                 discardingOversizedLine = false
             }
@@ -78,6 +86,7 @@ public struct TaskActivityState {
                 pending.append(contentsOf: part.element)
             }
         }
+        return ended
     }
 
     private mutating func consumeLine(_ data: Data) {
@@ -120,10 +129,13 @@ public struct TaskActivityTracker {
         var activity = TaskActivityState()
     }
     private var files: [URL: FileState] = [:]
+    /// Only matched completions or interruptions in newly appended bytes.
+    public private(set) var observedTaskEnd = false
 
     public init() {}
 
     public mutating func poll(openFiles: Set<URL>) -> Bool {
+        observedTaskEnd = false
         files = files.filter { openFiles.contains($0.key) }
         for url in openFiles {
             do {
@@ -155,17 +167,22 @@ public struct TaskActivityTracker {
                    try checkpoint(handle, offset: state.offset) != previous {
                     state = FileState(inode: inode)
                 }
+                // Replaying a new or replaced file establishes state only. A
+                // previously observed empty file also has a valid checkpoint.
+                let incremental = state.checkpoint != nil
+                var ended = false
                 try handle.seek(toOffset: state.offset)
                 while state.offset < end {
                     let bytes = try handle.read(upToCount: Int(min(65_536, end - state.offset))) ?? Data()
                     guard !bytes.isEmpty else { break }
-                    state.activity.append(bytes)
+                    if state.activity.append(bytes) { ended = true }
                     state.offset += UInt64(bytes.count)
                 }
                 state.checkpoint = try checkpoint(handle, offset: state.offset)
                 state.modifiedSeconds = info.st_mtimespec.tv_sec
                 state.modifiedNanoseconds = info.st_mtimespec.tv_nsec
                 files[url] = state
+                if incremental && ended { observedTaskEnd = true }
             } catch {
                 files.removeValue(forKey: url)
             }
